@@ -1,5 +1,6 @@
 /**
  * Generates Konselit Capture extension icons.
+ * Block-style K with integrated yellow lower arm (brand accent).
  * Run: node generate-icons.js
  */
 
@@ -8,8 +9,9 @@ const path = require('path');
 const zlib = require('zlib');
 
 const COLORS = {
-  bg: [18, 24, 38, 255],
+  bg: [13, 13, 12, 255],
   white: [255, 255, 255, 255],
+  bracket: [168, 166, 160, 255],
   yellow: [240, 180, 41, 255]
 };
 
@@ -59,15 +61,48 @@ function dist(x1, y1, x2, y2) {
   return Math.hypot(x2 - x1, y2 - y1);
 }
 
-function drawDisk(data, size, cx, cy, radius, color) {
-  const r = Math.max(0.5, radius);
-  const minX = Math.floor(cx - r - 1);
-  const maxX = Math.ceil(cx + r + 1);
-  const minY = Math.floor(cy - r - 1);
-  const maxY = Math.ceil(cy + r + 1);
-  for (let y = minY; y <= maxY; y++) {
-    for (let x = minX; x <= maxX; x++) {
-      if (dist(x + 0.5, y + 0.5, cx, cy) <= r) {
+function fillRect(data, size, x, y, w, h, color) {
+  for (let py = Math.floor(y); py < Math.ceil(y + h); py++) {
+    for (let px = Math.floor(x); px < Math.ceil(x + w); px++) {
+      setPixel(data, size, px, py, color);
+    }
+  }
+}
+
+function fillPolygon(data, size, points, color) {
+  if (points.length < 3) {
+    return;
+  }
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of points) {
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+
+  for (let y = Math.floor(minY); y <= Math.ceil(maxY); y++) {
+    const scanY = y + 0.5;
+    const intersections = [];
+
+    for (let i = 0; i < points.length; i++) {
+      const p1 = points[i];
+      const p2 = points[(i + 1) % points.length];
+      const y1 = p1.y;
+      const y2 = p2.y;
+
+      if ((y1 <= scanY && y2 > scanY) || (y2 <= scanY && y1 > scanY)) {
+        const x = p1.x + ((scanY - y1) / (y2 - y1)) * (p2.x - p1.x);
+        intersections.push(x);
+      }
+    }
+
+    intersections.sort((a, b) => a - b);
+
+    for (let i = 0; i + 1 < intersections.length; i += 2) {
+      const xStart = Math.ceil(intersections[i]);
+      const xEnd = Math.floor(intersections[i + 1]);
+      for (let x = xStart; x <= xEnd; x++) {
         setPixel(data, size, x, y, color);
       }
     }
@@ -105,67 +140,62 @@ function drawRoundedRect(data, size, x, y, w, h, radius, color) {
   }
 }
 
-function drawThickSegment(data, size, x1, y1, x2, y2, thickness, color) {
-  const steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1), 1) * 4;
-  const radius = thickness / 2;
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const cx = x1 + (x2 - x1) * t;
-    const cy = y1 + (y2 - y1) * t;
-    drawDisk(data, size, cx, cy, radius, color);
-  }
-}
-
-function drawCornerBrackets(data, size, frame, stroke) {
+function drawSubtleBrackets(data, size, frame, thickness) {
   const { x, y, w, h } = frame;
-  const arm = Math.max(2, Math.round(Math.min(w, h) * 0.18));
-  const color = COLORS.white;
+  const arm = Math.max(2, Math.round(Math.min(w, h) * 0.11));
+  const t = Math.max(1, thickness);
+  const color = COLORS.bracket;
 
-  drawThickSegment(data, size, x, y + arm, x, y, stroke, color);
-  drawThickSegment(data, size, x, y, x + arm, y, stroke, color);
+  fillRect(data, size, x, y, arm, t, color);
+  fillRect(data, size, x, y, t, arm, color);
 
-  drawThickSegment(data, size, x + w - arm, y, x + w, y, stroke, color);
-  drawThickSegment(data, size, x + w, y, x + w, y + arm, stroke, color);
+  fillRect(data, size, x + w - arm, y, arm, t, color);
+  fillRect(data, size, x + w - t, y, t, arm, color);
 
-  drawThickSegment(data, size, x, y + h - arm, x, y + h, stroke, color);
-  drawThickSegment(data, size, x, y + h, x + arm, y + h, stroke, color);
+  fillRect(data, size, x, y + h - t, arm, t, color);
+  fillRect(data, size, x, y + h - arm, t, arm, color);
 
-  drawThickSegment(data, size, x + w - arm, y + h, x + w, y + h, stroke, color);
-  drawThickSegment(data, size, x + w, y + h - arm, x + w, y + h, stroke, color);
+  fillRect(data, size, x + w - arm, y + h - t, arm, t, color);
+  fillRect(data, size, x + w - t, y + h - arm, t, arm, color);
 }
 
-function drawLetterK(data, size, cx, cy, kHeight, stroke) {
-  const half = kHeight / 2;
-  const stemX = cx - kHeight * 0.18;
-  const joinY = cy;
-  const tipX = cx + kHeight * 0.34;
+/**
+ * Block K: white stem + white upper arm + yellow lower arm/base.
+ * Yellow is part of the letter, not a separate accent bar.
+ */
+function drawBrandK(data, size, boxX, boxY, boxW, boxH) {
+  const stemW = Math.max(2, Math.round(boxW * 0.3));
+  const joinY = boxY + boxH * 0.46;
+  const notch = Math.max(1, Math.round(stemW * 0.35));
 
-  drawThickSegment(data, size, stemX, cy - half, stemX, cy + half, stroke, COLORS.white);
-  drawThickSegment(data, size, stemX, joinY, tipX, cy - half, stroke, COLORS.white);
-  drawThickSegment(data, size, stemX, joinY, tipX, cy + half, stroke, COLORS.white);
-}
+  const upperArm = [
+    { x: boxX + stemW - notch, y: joinY - notch },
+    { x: boxX + boxW, y: boxY },
+    { x: boxX + boxW, y: boxY + boxH * 0.22 },
+    { x: boxX + stemW + notch, y: joinY + notch * 0.5 }
+  ];
 
-function drawRoundedBar(data, size, centerX, centerY, barWidth, thickness, color) {
-  const halfW = barWidth / 2;
-  const radius = thickness / 2;
-  const left = centerX - halfW + radius;
-  const right = centerX + halfW - radius;
+  const lowerArm = [
+    { x: boxX, y: joinY + notch },
+    { x: boxX + stemW - notch, y: joinY - notch * 0.25 },
+    { x: boxX + boxW, y: boxY + boxH * 0.7 },
+    { x: boxX + boxW, y: boxY + boxH },
+    { x: boxX, y: boxY + boxH }
+  ];
 
-  drawDisk(data, size, left, centerY, radius, color);
-  drawDisk(data, size, right, centerY, radius, color);
+  fillPolygon(data, size, lowerArm, COLORS.yellow);
+  fillRect(data, size, boxX, boxY, stemW, boxH, COLORS.white);
+  fillPolygon(data, size, upperArm, COLORS.white);
 
-  for (let x = Math.floor(left); x <= Math.ceil(right); x++) {
-    for (let y = Math.floor(centerY - radius); y <= Math.ceil(centerY + radius - 0.01); y++) {
-      setPixel(data, size, x, y, color);
-    }
-  }
+  const stemCoverH = joinY - boxY + notch;
+  fillRect(data, size, boxX, boxY, stemW, stemCoverH, COLORS.white);
 }
 
 function createIcon(size) {
   const data = createBuffer(size);
-  const margin = Math.max(1, Math.round(size * 0.06));
-  const radius = Math.max(2, Math.round(size * 0.18));
-  const stroke = Math.max(1, Math.round(size / 16));
+  const margin = Math.max(1, Math.round(size * 0.0625));
+  const radius = Math.max(2, Math.round(size * 0.17));
+  const bracketStroke = Math.max(1, Math.round(size / 32));
 
   drawRoundedRect(
     data,
@@ -178,29 +208,21 @@ function createIcon(size) {
     COLORS.bg
   );
 
-  const innerPad = Math.max(2, Math.round(size * 0.16));
-  const barThickness = Math.max(1, Math.round(size / 16));
-  const yellowGap = Math.max(2, Math.round(size * 0.08));
-  const yellowZone = barThickness + yellowGap;
-
+  const innerPad = Math.max(2, Math.round(size * 0.14));
   const frame = {
     x: margin + innerPad,
     y: margin + innerPad,
     w: size - (margin + innerPad) * 2,
-    h: size - (margin + innerPad) * 2 - yellowZone
+    h: size - (margin + innerPad) * 2
   };
 
-  const kHeight = frame.h * 0.44;
-  const kCenterY = frame.y + frame.h * 0.48;
-  const kCenterX = frame.x + frame.w * 0.5;
+  const kW = frame.w * 0.52;
+  const kH = frame.h * 0.56;
+  const kX = frame.x + (frame.w - kW) / 2;
+  const kY = frame.y + (frame.h - kH) / 2 + size * 0.01;
 
-  drawCornerBrackets(data, size, frame, Math.max(1, stroke * 0.85));
-  drawLetterK(data, size, kCenterX, kCenterY, kHeight, stroke);
-
-  const barWidth = size * 0.6;
-  const barY = size - margin - Math.round(size * 0.1);
-
-  drawRoundedBar(data, size, size / 2, barY, barWidth, barThickness, COLORS.yellow);
+  drawSubtleBrackets(data, size, frame, bracketStroke);
+  drawBrandK(data, size, kX, kY, kW, kH);
 
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
